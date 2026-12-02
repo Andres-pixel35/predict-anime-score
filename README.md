@@ -1,7 +1,7 @@
 # predict anime score
 
 A model that predicts the [AniList](https://anilist.co) mean score (0-100) of an anime
-using only information that is known **before** its release. Test it [here](https://anidash.streamlit.app/predictor)
+using mostly information that is known **before** its release. Test it [here](https://anidash.streamlit.app/predictor)
 
 > This is my first machine learning model. It surely contains errors and things that
 > could have been done better.
@@ -12,57 +12,79 @@ Given an anime, it estimates the mean score it will end up with on AniList.
 
 Since the goal is to predict future anime, everything that only exists after the
 release (popularity, rank, members, favorites, watching...) was excluded. The model
-only uses:
+uses:
 
 - type, source, number of episodes and episode duration
-- release season and year
+- release season and year, country of origin (Japan or China)
 - genres and tags
 - main studios, number of studios involved and main staff
-- number of streaming sites, whether it has an English title, whether it is adult
+- streaming sites, whether it has an English title, whether it is adult
+- relations: whether it is a prequel, sequel, parent, side story, spin-off, summary or
+  alternative version of another show
 
-One of them is not completely clean: the number of streaming sites may increase once
-the anime is released, so it might carry some post-release information.
+Two of them are not completely clean:
 
-It was trained with finished Japanese anime (excluding music videos) released before 2026.
-The 2026 ones were kept apart for the final test.
+- **Relations** come from AniList as it is today, not as it was at release, so they can
+  depend on shows made later (an anime only becomes a prequel once its sequel exists).
+  This is future information, kept on purpose.
+- **Streaming sites** may be added once the anime is released, so they might carry some
+  post-release information.
+
+It was trained with finished Japanese and Chinese anime (excluding music videos)
+released before 2026. Korean anime were removed because the model made large errors
+with them twice as often as with the rest. The 2026 ones were kept apart for the final test.
 
 The model is a scikit-learn pipeline: the preprocessing in
 [`anime_transformers.py`](anime_transformers.py) followed by a
 `HistGradientBoostingRegressor`. The steps are explained in [`notebooks/`](notebooks/),
-in this order: `clean` → `train` → `test`.
+in this order:
+
+| notebook | what it does |
+|---|---|
+| `clean` | cleans the pre-2026 anime (train set) |
+| `clean_test` | cleans the 2026 anime (test set) |
+| `train_1` | compares HistGradientBoosting and RandomForest with nested cross validation |
+| `train_2` | tunes the encoders and the model, trains and saves `model/pipe.joblib` |
+| `test` | scores the model on the test set |
+
+The search results are in [`notebooks/outcomes/`](notebooks/outcomes/).
 
 ## Final scores
 
 Errors are in score points, on the 0-100 scale.
 
-| Set | Entries | RMSE | MAE |
-|---|---|---|---|
-| Validation (random 20% of the pre-2026 anime) | 2,721 | 6.95 | 5.24 |
-| Test (2026 anime) | 298 | 7.28 | 5.64 |
+| Set | Entries | RMSE | MAE | R² |
+|---|---|---|---|---|
+| Cross validation (5 folds, pre-2026 anime) | 17,611 | 6.30 | - | 0.70 |
+| Test (2026 anime) | 402 | 6.69 | 5.11 | 0.58 |
+| Test, only Japanese | 339 | 6.31 | 4.88 | 0.60 |
+| Test, only Chinese | 63 | 8.43 | 6.33 | 0.46 |
 
-As a reference, always predicting the mean score of the train set gives an RMSE of
-11.60 in validation and 12.76 in test.
+R² compares the model with always predicting the mean score of the same set, which
+gives an RMSE of 11.48 in cross validation and 10.28 in the whole test set.
 
 Both scores have their limits:
 
-- **Validation** has more entries, but it was used to take decisions while building
-  the model (thresholds, encodings, which columns to drop), so its scores might be
-  optimistic.
-- **Test** was never used to take decisions, but it only has 298 entries, all from
-  the same year and all already finished. It does not necessarily reflect accurately
-  the precision and capacities of the model.
+- **Cross validation** uses all the pre-2026 anime, but the same folds were used to take
+  decisions while building the model (thresholds, encodings, hyperparameters), so its
+  scores might be optimistic.
+- **Test** was kept apart while building the model, but it only has 402 entries (63 of
+  them Chinese), all from the same year and all already finished. It does not
+  necessarily reflect accurately the precision and capacities of the model.
+
+The model is clearly worse with Chinese anime.
 
 ## Errors in the test set
 
 ![Histogram of real minus predicted score in the test set](images/hist_test.png)
 
-Distribution of `real - predicted` for the 298 anime of the test set, with its mean
-and 1, 2 and 3 standard deviations. On average the real score was 1.4 points higher
+Distribution of `real - predicted` for the 402 anime of the test set, with its mean
+and 1, 2 and 3 standard deviations. On average the real score was 1.7 points higher
 than the predicted one.
 
 With so few entries each bar holds only a handful of anime, so the shape of this
-chart could change quite a bit with more data. The same chart for validation and the
-box plots of both sets are in [`./images/`](images/).
+chart could change quite a bit with more data. The box plot is in
+[`./images/`](images/).
 
 ## How to run
 
@@ -84,43 +106,25 @@ source .venv/bin/activate
 uv pip install -r requirements.txt
 ```
 
-Then run the files in this order:
+Then start Jupyter with `jupyter notebook`, open the notebooks in `notebooks/` and run
+them in this order:
 
-```bash
-cd notebooks  # the files use relative paths, run them from here
+| notebook | reads | writes |
+|---|---|---|
+| `clean.ipynb` | `data/train/anime.csv` | `data/train/anime_clean.csv` |
+| `clean_test.ipynb` | `data/train/anime.csv` | `data/test/test_clean.csv` |
+| `train_1.ipynb` | `data/train/anime_clean.csv` | `notebooks/outcomes/nested_cv_results.md` |
+| `train_2.ipynb` | `data/train/anime_clean.csv` | `model/pipe.joblib`, `notebooks/outcomes/hgb_final_search_*` |
+| `test.ipynb` | `data/test/test_clean.csv`, `model/pipe.joblib` | nothing, shows the scores and two charts |
 
-python clean.ju.py             # data/train/anime.csv -> data/train/anime_clean.csv
-SPLIT=test python clean.ju.py  # data/test/test.csv   -> data/test/test_clean.csv
-python train.ju.py             # trains, saves model/pipe.joblib, validation scores
-python test.ju.py              # test scores
-```
+The searches of `train_1` and `train_2` take hours. `train_1` is not needed to get the
+model, its result is already written into `train_2`.
 
-`clean.ju.py` cleans one split per run, chosen with the `SPLIT` environment variable:
-`train` (the default) or `test`.
-
-`train.ju.py` and `test.ju.py` print MSE, RMSE and MAE, and open their two charts in
-a window. Close each window to let the script continue.
-
-The clean data and the trained model are already in the repo, so `test.ju.py` can be
+The clean data and the trained model are already in the repo, so `test.ipynb` can be
 run directly.
-
-### As notebooks
-
-Each file also has a notebook version with its outputs (`clean.ipynb`, `train.ipynb`,
-`test.ipynb`). To run those, install Jupyter, which is not in `environment.yml` nor
-in `requirements.txt`:
-
-```bash
-conda install -c conda-forge notebook  # or: pip install notebook
-jupyter notebook
-```
-
-For the test split of `clean.ipynb`, start Jupyter as `SPLIT=test jupyter notebook`.
 
 ## Credits
 
-- **[LeoRigasaki](https://github.com/LeoRigasaki)** created and maintains the public
-  dataset used here: [Anime-dataset](https://github.com/LeoRigasaki/Anime-dataset).
 - **[AniList](https://anilist.co)** is the rightful owner of the information. They
   collect it and provide the API it comes from.
 
